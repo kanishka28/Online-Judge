@@ -94,24 +94,44 @@ export default function ProblemWorkspacePage() {
     setProgress({ text: "Submitting…" });
     setConsoleTab("result");
 
+    const finish = (data) => {
+      setResult({ ...data, kind });
+      setProgress(null);
+      if (kind === "submit") setHistoryKey((k) => k + 1); // refresh history
+    };
+
     try {
       const submit = kind === "run" ? api.run : api.submit;
       const { submissionId } = await submit({ problemSlug: slug, language, code });
       setProgress({ text: "In queue…" });
 
-      await api.streamSubmission(submissionId, {
-        signal: controller.signal,
-        onEvent: (e) => {
-          if (e.type === "status") setProgress({ text: phaseText(e.status) });
-          else if (e.type === "progress")
-            setProgress({ text: `Running test ${e.index}/${e.total}…` });
-          else if (e.type === "result") {
-            setResult({ ...e, kind });
-            setProgress(null);
-            if (kind === "submit") setHistoryKey((k) => k + 1); // refresh history
-          }
-        },
-      });
+      // Live progress via SSE — best-effort. The dev proxy can reset a long-lived
+      // stream (ECONNRESET), so we never depend on it for the final verdict.
+      let resolved = false;
+      try {
+        await api.streamSubmission(submissionId, {
+          signal: controller.signal,
+          onEvent: (e) => {
+            if (e.type === "status") setProgress({ text: phaseText(e.status) });
+            else if (e.type === "progress")
+              setProgress({ text: `Running test ${e.index}/${e.total}…` });
+            else if (e.type === "result") {
+              resolved = true;
+              finish(e);
+            }
+          },
+        });
+      } catch (err) {
+        if (err.name === "AbortError") throw err; // re-run / unmount — stop here
+        // otherwise the stream dropped; fall through to polling
+      }
+
+      // Fallback: the stream ended without delivering a verdict → poll for it, so
+      // the result always lands even if SSE was interrupted.
+      if (!resolved && !controller.signal.aborted) {
+        setProgress({ text: "Finishing…" });
+        finish(await api.pollSubmission(submissionId, { signal: controller.signal }));
+      }
     } catch (err) {
       if (err.name !== "AbortError") {
         setResult({ status: "error", error: err.message, kind });

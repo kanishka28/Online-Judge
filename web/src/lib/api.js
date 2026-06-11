@@ -118,6 +118,23 @@ async function streamSubmission(id, { onEvent, signal } = {}) {
   }
 }
 
+// Polls a submission until it reaches a terminal state (done/error) and returns it.
+// A reliable fallback for the final verdict when the SSE stream is interrupted — e.g.
+// the dev proxy resets the long-lived connection (ECONNRESET), or `node --watch`
+// restarts the API mid-judge.
+async function pollSubmission(id, { signal, intervalMs = 1200, timeoutMs = 120000 } = {}) {
+  const started = Date.now();
+  for (;;) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const { submission } = await request(`/api/submissions/${id}`, { auth: true });
+    if (submission.status === "done" || submission.status === "error") return submission;
+    if (Date.now() - started > timeoutMs) {
+      throw new Error("Timed out waiting for the verdict.");
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 export const api = {
   // --- public, but personalized when signed in: attaching a token (if present)
   //     makes the API include each problem's per-user `status`. ---
@@ -150,4 +167,6 @@ export const api = {
 
   // Live progress for a submission (see streamSubmission above).
   streamSubmission,
+  // Reliable terminal-verdict fallback when the SSE stream drops.
+  pollSubmission,
 };
