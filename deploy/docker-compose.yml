@@ -1,0 +1,37 @@
+# Backend infra for the VM: Redis (queue + pub/sub) and Caddy (auto-HTTPS proxy).
+# The API and worker do NOT run here -- they run as host processes via pm2, because
+# the worker shells out to the host Docker daemon and passes an absolute host path
+# for the seccomp profile (see server/src/sandbox/index.js). Containerising the
+# worker would break that path and require mounting the Docker socket. Host it is.
+#
+#   Run from this folder:  docker compose up -d
+#
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: oj-redis
+    restart: unless-stopped
+    # Bind to localhost only -- Redis must never be reachable from the internet.
+    ports:
+      - "127.0.0.1:6379:6379"
+    # Ephemeral queue: no disk persistence needed (Mongo is the source of truth).
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: oj-caddy
+    restart: unless-stopped
+    # Host networking so Caddy can bind 80/443 AND reach the API at localhost:4000.
+    network_mode: host
+    environment:
+      # Set OJ_API_DOMAIN in deploy/.env (e.g. myjudge.duckdns.org). Caddy fetches
+      # a free Let's Encrypt cert for it automatically.
+      - OJ_API_DOMAIN=${OJ_API_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

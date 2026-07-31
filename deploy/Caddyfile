@@ -1,0 +1,10 @@
+# Caddy: terminate HTTPS for the API and reverse-proxy to the Express process on
+# localhost:4000. Caddy fetches + renews a free Let's Encrypt certificate for the
+# domain automatically -- no cert files, no cron. OJ_API_DOMAIN comes from deploy/.env.
+#
+# Requires: the domain resolves to this VM's public IP (DuckDNS), and ports 80 + 443
+# are open in BOTH the Oracle security list AND the VM's own iptables (see README).
+
+{$OJ_API_DOMAIN} {
+	reverse_proxy localhost:4000
+}
